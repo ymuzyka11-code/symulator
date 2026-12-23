@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="pl"><meta charset="utf-8">
+<title>Dolina Turkana: symulator cywilizacji</title>
+<meta name="claude:search" content="Symulator cywilizacji po polsku: pięciu agentów żyje nad jeziorem Turkana, sami wybierają imiona, prowadzą notatniki i dokonują odkryć. Mapa, przyspieszanie czasu, dziennik, zapis i eksport świata.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+:root{color-scheme:light;--bg:#e9e4d8;--p:#f8f5ee;--t:#2a241c;--m:#6d6455;--a:#1f6670;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#191714;--p:#24211c;--t:#ece5d6;--m:#a59b89;--a:#6fc0c8}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#191714;--p:#24211c;--t:#ece5d6;--m:#a59b89;--a:#6fc0c8}
+body{margin:0;padding:10px;background:var(--bg);color:var(--t);font:15px/1.45 system-ui,sans-serif;max-width:640px;margin:auto}
+h1{font:600 21px Georgia,serif;margin:0}h3{margin:10px 0 4px;font-size:15px}
+canvas{display:block;width:100%;border-radius:6px;image-rendering:pixelated}
+button,select,.f{font:inherit;color:var(--t);background:var(--p);border:1px solid var(--m);border-radius:8px;padding:7px 10px}
+button.on{background:var(--a);color:var(--bg)}
+.r{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+#out{background:var(--p);border-radius:8px;padding:10px}
+p{margin:4px 0}small{color:var(--m)}
+</style>
+<h1>Dolina Turkana</h1>
+<p id="hud"></p>
+<canvas id="map" width="320" height="400"></canvas>
+<div class="r" id="spd"></div>
+<div class="r" id="ag"></div>
+<div class="r" id="tabs"></div>
+<div id="out"></div>
+<div class="r">
+<button id="save">Zapisz</button><button id="prev">Poprzedni zapis</button><button id="exp">Eksportuj</button><label class="f">Importuj<input type="file" id="imp" accept=".json" hidden></label><button id="new">Nowy świat</button><button id="ai" hidden>Mózg Claude: wył.</button>
+</div>
+<p id="msg"></p>
+<script>
+const W=32,H=40,$=i=>document.getElementById(i),D=['woda','trawa','las','skały','pustynia'],COL=['#3d7f96','#9a9a55','#4d6b3c','#85786a','#c7a86e'];
+let S,speed=0,sel=0,tab='profil',acc=0,last=0,ask=null,sample=null,aiOn=false,aiBusy=false,aiAt=0;
+const rnd=()=>{S.rng=(S.rng*48271)%2147483647;return S.rng/2147483647},pick=a=>a[rnd()*a.length|0];
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function terrain(x,y){const lx=19+Math.sin(y/6)*2;
+if(y>8&&y<35&&Math.abs(x-lx)<(y>30||y<13?2:3))return 0;
+if(y<=8&&x==(19+Math.sin(y/2)|0))return 0;
+if(y==23&&x<lx&&x>3)return 0;
+if(x<4||x>28&&y<18)return 3;
+if((x*7+y*13)%11<3&&(y<14||x<13))return 2;
+return x>23||y>34?4:1}
+const day=()=>Math.floor(S.t/144),hour=()=>(S.t%144)/6,season=()=>['pora sucha','wielkie deszcze','pora chłodna','małe deszcze'][Math.floor(day()/90)%4];
+const date=()=>`rok ${1+Math.floor(day()/360)}, dzień ${day()%360+1}, ${String(hour()|0).padStart(2,'0')}:00`;
+const who=a=>a.name||'ktoś bez imienia ('+(a.id+1)+')';
+const syl=()=>pick([...'mnktrsdlbgh'])+pick([...'aeiou']);
+function note(a,t,topic){a.notes.push({d:date(),topic,t})}
+function log(type,text,a){S.log.push({d:date(),type,text,at:a?`${a.x},${a.y}`:''})}
+function fresh(){const seed=Date.now()%2147483646+1;S={format:1,id:'w'+seed,rng:seed,t:36,food:{},log:[],agents:[],saved:''};
+for(let i=0;i<5;i++){const a={id:i,name:'',x:12+i%3,y:18+i,alive:true,age:18+(rnd()*15|0),water:80,food:80,rest:80,cur:rnd(),soc:rnd(),care:rnd(),know:[],places:{},bonds:{},notes:[],doing:'rozgląda się',goal:'zrozumieć, gdzie jestem',word:syl()+syl(),stone:0,wood:0};S.agents.push(a);note(a,'Otwieram oczy. Nie wiem, co jest dalej niż wzrok.','myśli')}
+log('początek','Pięć osób budzi się na zachód od wielkiego jeziora.')}
+const near=(a,b,r)=>Math.abs(a.x-b.x)<=r&&Math.abs(a.y-b.y)<=r;
+function sight(){return hour()<6||hour()>=19?2:4}
+function perceive(a){const r=sight();for(let y=a.y-r;y<=a.y+r;y++)for(let x=a.x-r;x<=a.x+r;x++){if(x<0||y<0||x>=W||y>=H)continue;const k=terrain(x,y);
+if(!(k in a.places)){a.places[k]=[x,y];note(a,`Widzę coś nowego: ${D[k]}.`,'miejsca')}
+else if(Math.hypot(x-a.x,y-a.y)<Math.hypot(a.places[k][0]-a.x,a.places[k][1]-a.y))a.places[k]=[x,y]}}
+function go(a,x,y){const nx=a.x+Math.sign(x-a.x),ny=a.y+Math.sign(y-a.y);
+for(const[p,q]of[[nx,ny],[nx,a.y],[a.x,ny],[a.x+(rnd()*3|0)-1,a.y+(rnd()*3|0)-1]])if(p>=0&&q>=0&&p<W&&q<H&&terrain(p,q)){a.x=p;a.y=q;return}}
+function learn(a,k,how){if(a.know.includes(k))return;const first=!S.agents.some(b=>b.know.includes(k));a.know.push(k);note(a,`Umiem już: ${k}. ${how}`,'odkrycia');log(first?'odkrycie':'nauka',`${who(a)}: ${k}. ${how}`,a)}
+function meet(a,b){const bd=a.bonds[b.id]||0;if(!bd){note(a,`Spotykam kogoś: ${who(b)}.`,'relacje');log('spotkanie',`${who(a)} i ${who(b)} rozmawiają pierwszy raz.`,a)}
+a.bonds[b.id]=Math.max(-20,Math.min(100,bd+(rnd()<.85?1:-2)));
+if(a.know.length&&rnd()<.1+a.soc*.2){const k=pick(a.know);if(!b.know.includes(k))learn(b,k,`Nauka od: ${who(a)}.`)}
+if(a.word!==b.word&&a.bonds[b.id]>10&&rnd()<.05){note(b,`Na wodę mówię teraz „${a.word}”, jak ${who(a)}.`,'język');b.word=a.word;log('język',`${who(b)} przejmuje słowo „${a.word}” (woda).`,b)}}
+function act(a){if(!a.alive)return;const k=terrain(a.x,a.y),night=sight()<4,key=a.x+','+a.y;
+a.water-=.35;a.food-=.2;a.rest-=night?.25:.18;
+if(night&&!a.know.includes('ogień')&&!a.know.includes('schronienie'))a.rest-=.08;
+if(Math.min(a.water,a.food)<=0){a.alive=false;const why=a.water<=0?'pragnienie':'głód';note(a,'Nie mam już sił.','życie');log('śmierć',`${who(a)} umiera: ${why}.`,a);return}
+if(S.t%6==0)perceive(a);
+if(!a.name&&day()>1&&rnd()<.002*(1+a.soc)){a.name=syl()+syl();a.name=a.name[0].toUpperCase()+a.name.slice(1);note(a,`Będę się nazywać ${a.name}.`,'myśli');log('imię',`Jedna z osób przyjmuje imię ${a.name}.`,a)}
+const wet=[[1,0],[-1,0],[0,1],[0,-1]].some(([x,y])=>terrain(a.x+x,a.y+y)==0),left=S.food[key]??(k==2?6:k==1?2:0);
+const to=(t,txt)=>{a.doing=txt;const p=a.places[t];p&&!near(a,{x:p[0],y:p[1]},1)?go(a,p[0],p[1]):go(a,a.x+(rnd()*9|0)-4,a.y+(rnd()*9|0)-4)};
+if(a.water<45){if(wet){a.water=100;a.doing='pije'}else to(0,'szuka wody')}
+else if(a.food<45){if(left>0){S.food[key]=left-1;a.food=Math.min(100,a.food+30);a.doing='zbiera i je owoce'}else to(2,'szuka jedzenia')}
+else if(a.rest<30||night&&a.rest<85){a.rest+=a.know.includes('schronienie')?2:1.3;a.doing='śpi'}
+else{const o=S.agents.find(b=>b!==a&&b.alive&&near(a,b,1));
+if(o&&rnd()<a.soc*.5){a.doing='rozmawia z: '+who(o);meet(a,o)}
+else if(a.plan&&a.plan.until>S.t){const p=a.plan.what;a.doing=p;
+if(p=='towarzystwo'){const b=S.agents.find(b=>b!==a&&b.alive&&near(a,b,sight()));b?go(a,b.x,b.y):go(a,a.x+(rnd()*9|0)-4,a.y+(rnd()*9|0)-4)}
+else if(p=='odpoczynek')a.rest=Math.min(100,a.rest+1);else if(p=='wędrówka')go(a,a.x+(rnd()*9|0)-4,a.y+(rnd()*9|0)-4);else experiment(a,k)}
+else if(rnd()<a.cur*.4)experiment(a,k);
+else{a.doing='wędruje';go(a,a.x+(rnd()*7|0)-3,a.y+(rnd()*7|0)-3)}}
+a.rest=Math.min(100,a.rest)}
+function experiment(a,k){a.doing='eksperymentuje';if(k==3)a.stone=1;if(k==2)a.wood=1;
+if(a.stone&&rnd()<.004*(1+a.cur))learn(a,'ostry kamień','Kamień pękł i ma ostrą krawędź.');
+if(a.wood&&a.know.includes('ostry kamień')&&rnd()<.002)learn(a,'ogień','Tarłem drewno, aż pojawił się żar.');
+if(a.wood&&rnd()<.002*(1+a.care))learn(a,'schronienie','Gałęzie ułożone razem zatrzymują wiatr.');
+if(!a.stone&&a.places[3])go(a,...a.places[3]);else if(!a.wood&&a.places[2])go(a,...a.places[2]);else go(a,a.x+(rnd()*3|0)-1,a.y+(rnd()*3|0)-1)}
+function society(){S.camps=S.camps||[];const l=S.agents.filter(a=>a.alive);
+l.forEach(a=>{if(a.age>55&&rnd()<(a.age-55)/8000){a.alive=false;log('śmierć',`${who(a)} umiera ze starości.`,a)}});
+for(const a of l){if(!a.alive||l.length>=40||a.age<18||a.age>40||a.food<50||day()-(a.born??-999)<360)continue;
+const b=l.find(b=>b!==a&&b.alive&&b.age>=18&&near(a,b,2)&&a.bonds[b.id]>20&&!(a.parents||[]).includes(b.id)&&!(b.parents||[]).includes(a.id)&&!(a.parents||[]).some(p=>(b.parents||[]).includes(p)));
+if(b&&rnd()<.01){a.born=b.born=day();const c={id:S.agents.length,name:'',x:a.x,y:a.y,alive:true,age:0,water:90,food:90,rest:90,cur:rnd(),soc:(a.soc+b.soc)/2,care:(a.care+b.care)/2,know:[],places:{...a.places},bonds:{[a.id]:40,[b.id]:40},parents:[a.id,b.id],notes:[],doing:'patrzy na świat',goal:'być blisko swoich',word:a.word,stone:0,wood:0};S.agents.push(c);log('narodziny',`Rodzi się dziecko: ${who(a)} i ${who(b)} są rodzicami.`,a)}}
+for(const a of l){const g=l.filter(b=>b.alive&&near(a,b,3));if(g.length>=3&&g.some(b=>b.know.includes('schronienie'))&&!S.camps.some(v=>near(a,v,6))){const n=a.word+syl();S.camps.push({x:a.x,y:a.y,name:n});log('osada',`Powstaje obozowisko „${n}”.`,a)}}}
+function tick(){S.t++;if(S.t%144==0)society();
+S.agents.forEach(c=>{if(c.alive&&c.age<12){const p=(c.parents||[]).map(i=>S.agents[i]).find(p=>p.alive);if(p){c.x=p.x;c.y=p.y;c.water=Math.max(c.water,p.water);c.food=Math.max(c.food,p.food)}}});S.agents.forEach(act);
+if(S.t%144==0){S.food={};if(day()%360==0)S.agents.forEach(a=>a.alive&&a.age++);
+S.agents.forEach(a=>a.alive&&note(a,`Koniec dnia. ${season()}. Woda ${a.water|0}, syty ${a.food|0}. Ostatnio: ${a.doing}.`,'dzień'))}}
+async function think(){const l=S.agents.filter(a=>a.alive);if(!aiOn||aiBusy||!speed||Date.now()<aiAt||!l.length)return;aiBusy=true;aiAt=Date.now()+45000;
+const a=l[aiAt%l.length|0],w=S.id;
+try{const r=await sample.json(`Jesteś człowiekiem z prehistorii. Znasz tylko to, co poniżej. Imię: ${a.name||'brak'}. Umiesz: ${a.know}. Widzisz: ${D[terrain(a.x,a.y)]}, ${season()}. Obok: ${l.filter(b=>b!==a&&near(a,b,sight())).map(who)}. Dawny cel: ${a.goal}. Ostatnie zapiski: ${a.notes.slice(-12).map(n=>n.t).join(' | ')}. Zdecyduj sam. Odpowiedz tylko JSON: {"cel":"","mysl":"","plan":"eksperyment|towarzystwo|wędrówka|odpoczynek","imie":"puste albo nowe własne"}`);
+if(S.id==w&&a.alive){a.goal=String(r.cel).slice(0,200);note(a,String(r.mysl).slice(0,500),'myśli (AI)');if(r.imie){a.name=String(r.imie).slice(0,20);log('imię',`Ktoś przyjmuje imię ${a.name}.`,a)}
+if(['eksperyment','towarzystwo','wędrówka','odpoczynek'].includes(r.plan))a.plan={what:r.plan,until:S.t+72}}}
+catch(e){aiOn=false;$('ai').textContent='Mózg Claude: wył.';say('AI jest niedostępne, działają tylko lokalne reguły.')}aiBusy=false}
+function draw(){const c=$('map').getContext('2d');for(let y=0;y<H;y++)for(let x=0;x<W;x++){c.fillStyle=COL[terrain(x,y)];c.fillRect(x*10,y*10,10,10)}
+(S.camps||[]).forEach(v=>{c.strokeStyle='#fff';c.lineWidth=2;c.strokeRect(v.x*10-5,v.y*10-5,20,20);c.lineWidth=1});S.agents.forEach(a=>{c.beginPath();c.arc(a.x*10+5,a.y*10+5,a.id==sel?7:5,0,7);c.fillStyle=a.alive?['#fff','#ffd23f','#ff7a59','#e3a0ff','#111'][a.id%5]:'#777';c.fill();c.strokeStyle='#000';c.stroke()});
+if(sight()<4){c.fillStyle='rgba(8,12,45,.4)';c.fillRect(0,0,320,400)}
+$('hud').textContent=`${date()}, ${season()}. Żyje: ${S.agents.filter(a=>a.alive).length}. Osady: ${(S.camps||[]).length}`}
+function panel(){const a=S.agents[sel],o=$('out');$('ag').innerHTML=S.agents.map(b=>`<button data-a="${b.id}" class="${b.id==sel?'on':''}">${esc(b.name||b.id+1)}</button>`).join('');
+let h='';
+if(tab=='profil')h=`<h3>${esc(who(a))}, ${a.age} lat, ${a.alive?'żyje':'nie żyje'}</h3><p>Teraz: ${esc(a.doing)}. Miejsce: ${a.x},${a.y}</p><p>Cel: ${esc(a.goal)}</p><p>Ciekawość ${a.cur*100|0}, towarzyskość ${a.soc*100|0}, ostrożność ${a.care*100|0}</p><p>Woda ${a.water|0}, sytość ${a.food|0}, siły ${a.rest|0}</p><p>Umie: ${a.know.join(', ')||'jeszcze nic'}</p><p>Słowo na wodę: ${a.word}</p><p>Relacje: ${Object.entries(a.bonds).map(([i,v])=>esc(who(S.agents[i]))+' ('+v+')').join(', ')||'brak'}</p>`;
+if(tab=='notatnik'){const q=(window.q||'').toLowerCase(),l=a.notes.filter(n=>(n.d+n.t+n.topic).toLowerCase().includes(q));h=l.slice(-60).reverse().map(n=>`<p><small>${n.d}, ${esc(n.topic)}</small><br>${esc(n.t)}</p>`).join('')+`<small>${l.length} wpisów, pokazano najnowsze (max 60). Szukaj, by dotrzeć do starszych.</small>`}
+if(tab=='dziennik'){const q=(window.q||'').toLowerCase();h=S.log.filter(e=>(e.d+e.type+e.text).toLowerCase().includes(q)).slice(-60).reverse().map(e=>`<p><small>${e.d}, ${e.type}${e.at?', pole '+e.at:''}</small><br>${esc(e.text)}</p>`).join('')}
+if(tab=='oczami'){const r=sight(),seen=S.agents.filter(b=>b!==a&&near(a,b,r));h=`<canvas id="eye" width="90" height="90"></canvas><p>„${sight()<4?'Jest ciemno i chłodno.':'Słońce jest wysoko.'} Stoję tu: ${D[terrain(a.x,a.y)]}. ${seen.length?'Widzę: '+seen.map(b=>esc(who(b))).join(', '):'Nikogo nie widzę.'}”</p>`}
+o.innerHTML=h;
+if(tab=='oczami'){const c=$('eye').getContext('2d'),r=sight();for(let y=-r;y<=r;y++)for(let x=-r;x<=r;x++){const p=a.x+x,q=a.y+y;c.fillStyle=p<0||q<0||p>=W||q>=H?'#000':COL[terrain(p,q)];c.fillRect((x+4)*10,(y+4)*10,10,10)}c.fillStyle='#fff';S.agents.forEach(b=>{if(near(a,b,r))c.fillRect((b.x-a.x+4)*10+3,(b.y-a.y+4)*10+3,4,4)})}}
+const say=t=>$('msg').textContent=t;
+const db=new Promise((ok,no)=>{try{const r=indexedDB.open('turkana',1);r.onupgradeneeded=()=>r.result.createObjectStore('s');r.onsuccess=()=>ok(r.result);r.onerror=no}catch(e){no(e)}});
+const get=k=>db.then(d=>new Promise((ok,no)=>{const r=d.transaction('s').objectStore('s').get(k);r.onsuccess=()=>ok(r.result);r.onerror=no}));
+async function save(){try{S.saved=new Date().toISOString();const d=await db,old=await get('now'),s=d.transaction('s','readwrite').objectStore('s');if(old)s.put(old,'prev');s.put(JSON.stringify(S),'now');return true}catch(e){say('Zapis w przeglądarce się nie udał. Eksportuj świat do pliku.');return false}}
+function load(x){const n=typeof x=='string'?JSON.parse(x):x;if(n.format!==1||!Array.isArray(n.agents)||!n.agents.length)throw 0;S=n;draw();panel()}
+function confirm2(k,t){if(ask==k){ask=null;return true}ask=k;say(t);return false}
+[['Pauza',0],['1×',1],['10×',10],['100×',100],['1000×',1e3],['10000×',1e4],['Własna',-1]].forEach(([n,v])=>{const b=document.createElement(v<0?'input':'button');if(v<0){b.type='number';b.min=0;b.placeholder='własna ×';b.className='f';b.style.width='90px';b.onchange=()=>speed=Math.max(0,+b.value||0)}else{b.textContent=n;b.className=v?'':'on';b.onclick=()=>{speed=v;[...$('spd').children].forEach(c=>c.classList.toggle('on',c==b));if(!v)save()}}$('spd').append(b)});
+$('tabs').innerHTML=['profil','notatnik','oczami','dziennik'].map(t=>`<button data-t="${t}">${t}</button>`).join('')+'<input class="f" id="q" placeholder="szukaj">';
+$('q').oninput=e=>{window.q=e.target.value;panel()};
+$('tabs').onclick=e=>{if(e.target.dataset.t){tab=e.target.dataset.t;panel()}};
+$('ag').onclick=e=>{if(e.target.dataset.a){sel=+e.target.dataset.a;panel();draw()}};
+$('map').onclick=e=>{const r=e.target.getBoundingClientRect(),x=(e.clientX-r.left)/r.width*W,y=(e.clientY-r.top)/r.height*H,i=S.agents.findIndex(a=>Math.hypot(a.x-x,a.y-y)<2);if(i>=0){sel=i;tab='profil';panel();draw()}};
+$('save').onclick=async()=>{if(await save())say('Zapisano: '+date())};
+$('prev').onclick=async()=>{if(!confirm2('prev','Dotknij ponownie, by wrócić do poprzedniego zapisu.'))return;try{load(await get('prev'));say('Przywrócono.')}catch(e){say('Nie ma poprzedniego zapisu.')}};
+$('new').onclick=()=>{if(confirm2('new','Obecny świat zostanie zastąpiony. Najpierw go wyeksportuj, potem dotknij ponownie.')){fresh();save();draw();panel()}};
+let dl=null;
+$('exp').onclick=async()=>{S.saved=new Date().toISOString();if(!dl)return say('Eksport pliku działa po otwarciu opublikowanej strony w claude.ai.');try{await dl.save({filename:`swiat-${S.id}-dzien${day()}.json`,data:JSON.stringify(S)});say('Świat wyeksportowany.')}catch(e){say('Eksport przerwany.')}};
+$('imp').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const n=JSON.parse(await f.text());if(n.id==S.id&&n.t<S.t&&!confirm2('imp','Ten plik jest STARSZY niż obecny świat. Wybierz go jeszcze raz, aby nadpisać.')){e.target.value='';return}load(n);await save();say('Zaimportowano.')}catch(x){say('To nie jest poprawny zapis świata.')}e.target.value=''};
+$('ai').onclick=()=>{aiOn=!aiOn;aiAt=0;$('ai').textContent='Mózg Claude: '+(aiOn?'wł.':'wył.');say(aiOn?'Co około 45 s zapiski jednego agenta trafiają do Claude (internet i Twój limit).':'Działają tylko lokalne reguły.')};
+let shown=0,auto=0;
+function frame(now){const dt=Math.min(.25,(now-last)/1000||0);last=now;
+if(speed){acc=Math.min(2000,acc+dt*speed/10);while(acc>=1){tick();acc--}
+if(now-shown>500){shown=now;draw();if(document.activeElement.tagName!='INPUT'&&tab!='notatnik'&&tab!='dziennik')panel();think()}
+if(now-auto>15000){auto=now;save()}}
+requestAnimationFrame(frame)}
+(async()=>{try{load(await get('now'))}catch(e){fresh();draw();panel()}
+requestAnimationFrame(frame);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
+try{dl=await window.claude?.use('downloads');sample=await window.claude?.use('sample');if(sample)$('ai').hidden=false}catch(e){}})();
+</script>
+<script>
+let engine=null,loading=false;
+$('ai').hidden=false;$('ai').textContent='Lokalne AI: wył.';
+$('ai').onclick=async()=>{if(loading)return;if(aiOn){aiOn=false;$('ai').textContent='Lokalne AI: wył.';return}
+if(!navigator.gpu)return say('To urządzenie nie udostępnia WebGPU. Zaktualizuj iOS. Świat działa na regułach.');
+loading=true;try{if(!engine){const w=await import('https://esm.run/@mlc-ai/web-llm@0.2.79');engine=await w.CreateMLCEngine('Qwen2.5-0.5B-Instruct-q4f16_1-MLC',{initProgressCallback:p=>say('Model: '+Math.round(p.progress*100)+'%')})}
+sample={json:async t=>{const o=await engine.chat.completions.create({messages:[{role:'user',content:t}],max_tokens:200,temperature:.9,response_format:{type:'json_object'}});return JSON.parse(o.choices[0].message.content)}};
+aiOn=true;aiAt=0;$('ai').textContent='Lokalne AI: wł.';say('AI działa na tym urządzeniu.')}catch(e){say('Nie udało się uruchomić modelu. Świat działa na regułach.')}loading=false};
+$('exp').onclick=async()=>{const f=new File([JSON.stringify(S)],`swiat-${S.id}-dzien${day()}.json`,{type:'application/json'});try{if(navigator.canShare?.({files:[f]}))await navigator.share({files:[f]});else{const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=f.name;a.click()}}catch(e){say('Eksport przerwany.')}};
+navigator.serviceWorker?.register('sw.js');navigator.storage?.persist?.();
+</script>
